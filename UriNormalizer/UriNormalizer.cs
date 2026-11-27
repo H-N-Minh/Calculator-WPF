@@ -38,7 +38,7 @@ public static class UriNormalizer
 
         // 6.2.3: empty authority default for "file" when userinfo and port are absent
         host = NormalizePercentEncoding(host, true);
-        if (hasScheme && scheme == "file" && !hasUserinfo && !hasPort && string.Equals(host, "localhost"))
+        if (hasScheme && string.Equals(scheme, "file") && !hasUserinfo && !hasPort && string.Equals(host, "localhost"))
             host = string.Empty;
 
         // 4. Normalize path: percent-encoding (6.2.2.2) BEFORE dot-segments (6.2.2.3 / 5.2.4)
@@ -55,48 +55,36 @@ public static class UriNormalizer
 
         // 6.2.3: empty path with authority normalizes to "/"
         if (hasAuthority && path.Length == 0)
-        {
             path = "/";
-        }
 
         // 5. Normalize query & fragment (keep empty '?' and '#' delimiters per 6.2.3)
         if (hasQuery)
-        {
             query = NormalizePercentEncoding(query, false);
-        }
+
         if (hasFragment)
-        {
             fragment = NormalizePercentEncoding(fragment, false);
-        }
 
         // 6. Reassemble
         var output = new StringBuilder(uri.Length);
         if (hasScheme)
-        {
             output.Append(scheme).Append(':');
-        }
+
         if (hasAuthority)
         {
             output.Append("//");
             if (hasUserinfo)
-            {
                 output.Append(userinfo).Append('@');
-            }
+
             output.Append(host);
             if (hasPort)
-            {
                 output.Append(':').Append(port);
-            }
         }
         output.Append(path);
         if (hasQuery)
-        {
             output.Append('?').Append(query);
-        }
+
         if (hasFragment)
-        {
             output.Append('#').Append(fragment);
-        }
 
         return output.ToString();
 
