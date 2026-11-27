@@ -28,10 +28,18 @@ public static class UriNormalizer
         if (hasScheme)
             scheme = NormalizeAsciiLower(scheme);        // 6.2.2.1
 
-        // 3. Extract authority (//...)
         bool hasAuthority, hasUserinfo, hasPort;
         string userinfo, host, port;
-        ExtractAuthority(uri, ref unprocessedStart, unprocessedEnd, scheme, hasScheme, out hasAuthority, out hasUserinfo, out userinfo, out host, out hasPort, out port);
+        ExtractAuthority(uri, ref unprocessedStart, unprocessedEnd, scheme, hasScheme,
+                        out hasAuthority, out hasUserinfo, out userinfo, out host, out hasPort, out port);
+
+        if (hasUserinfo)
+            userinfo = NormalizePercentEncoding(userinfo, false);
+
+        // 6.2.3: empty authority default for "file" when userinfo and port are absent
+        host = NormalizePercentEncoding(host, true);
+        if (hasScheme && scheme == "file" && !hasUserinfo && !hasPort && string.Equals(host, "localhost"))
+            host = string.Empty;
 
         // 4. Normalize path: percent-encoding (6.2.2.2) BEFORE dot-segments (6.2.2.3 / 5.2.4)
         string path = uri.Substring(unprocessedStart, unprocessedEnd - unprocessedStart);
@@ -123,7 +131,7 @@ public static class UriNormalizer
         if (atIdx >= 0)
         {
             hasUserinfo = true;
-            userinfo = NormalizePercentEncoding(authority.Substring(0, atIdx), false);
+            userinfo = authority.Substring(0, atIdx);
             hostStart = atIdx + 1;
         }
 
@@ -131,19 +139,13 @@ public static class UriNormalizer
         if (colonIdx >= 0)
         {
             // Percent-decode unreserved chars BEFORE lowercasing host (e.g. %45 -> E -> e)
-            host = NormalizePercentEncoding(authority.Substring(hostStart, colonIdx - hostStart), true);
+            host = authority.Substring(hostStart, colonIdx - hostStart);
             port = authority.Substring(colonIdx + 1);
             hasPort = !IsEmptyOrDefaultPort(scheme, port); // 6.2.3
         }
         else
         {
-            host = NormalizePercentEncoding(authority.Substring(hostStart), true);
-        }
-
-        // 6.2.3: empty authority default for "file" when userinfo and port are absent
-        if (hasScheme && scheme == "file" && !hasUserinfo && !hasPort && host == "localhost")
-        {
-            host = string.Empty;
+            host = authority.Substring(hostStart);
         }
     }
 
