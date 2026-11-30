@@ -5,6 +5,189 @@
 using System;
 using System.Text;
 
+public sealed class UriParser
+{
+    public bool HasScheme { get; }
+    public bool HasAuthority { get; }
+    public bool HasUserinfo { get; }
+    public bool HasPort { get; }
+    public bool HasQuery { get; }
+    public bool HasFragment { get; }
+
+    public string Scheme { get; }
+    public string Authority { get; }
+    public string Userinfo { get; }
+    public string Host { get; }
+    public string Port { get; }
+    public string Path { get; }
+    public string Query { get; }
+    public string Fragment { get; }
+
+    public UriParser(string uri)
+    {
+        ArgumentNullException.ThrowIfNull(uri);
+
+        int unprocessedStart = 0;
+        int unprocessedEnd = uri.Length;
+
+        Fragment = ExtractSubstringUsingDeli(uri, ref unprocessedEnd, '#', out bool hasFragment);
+        HasFragment = hasFragment;
+
+        Query = ExtractSubstringUsingDeli(uri, ref unprocessedEnd, '?', out bool hasQuery);
+        HasQuery = hasQuery;
+
+        Scheme = ExtractScheme(uri, ref unprocessedStart, unprocessedEnd, out bool hasScheme);
+        HasScheme = hasScheme;
+
+        Authority = ExtractAuthority(uri, ref unprocessedStart, unprocessedEnd, out bool hasAuthority);
+        HasAuthority = hasAuthority;
+
+        int authStart = 0;
+
+        Userinfo = ExtractUserInfo(Authority, HasAuthority, ref authStart, out bool hasUserinfo);
+        HasUserinfo = hasUserinfo;
+
+        Host = ExtractHost(Authority, HasAuthority, ref authStart);
+
+        Port = ExtractPort(Authority, HasAuthority, authStart, out bool hasPort);
+        HasPort = hasPort;
+
+        Path = uri.Substring(unprocessedStart, unprocessedEnd - unprocessedStart);
+    }
+
+    private static string ExtractAuthority(string uri, ref int unprocessedStart, int unprocessedEnd, out bool hasAuthority)
+    {
+        hasAuthority = unprocessedStart + 1 < unprocessedEnd && uri[unprocessedStart] == '/' && uri[unprocessedStart + 1] == '/';
+
+        if (!hasAuthority)
+            return string.Empty;
+
+        unprocessedStart += 2;
+        int slashIdx = uri.IndexOf('/', unprocessedStart, unprocessedEnd - unprocessedStart);
+        int authEnd = slashIdx >= 0 ? slashIdx : unprocessedEnd;
+        string authority = uri.Substring(unprocessedStart, authEnd - unprocessedStart);
+        unprocessedStart = authEnd;
+
+        return authority;
+    }
+
+    private static string ExtractUserInfo(string authority, bool hasAuthority, ref int authStart, out bool hasUserInfo)
+    {
+        string userinfo = string.Empty;
+        hasUserInfo = false;
+
+        if (!hasAuthority)
+            return userinfo;
+
+        int atIdx = authority.LastIndexOf('@');
+        if (atIdx >= 0)
+        {
+            hasUserInfo = true;
+            authStart = atIdx + 1;
+            userinfo = authority.Substring(0, atIdx);
+        }
+
+        return userinfo;
+    }
+
+    private static string ExtractHost(string authority, bool hasAuthority, ref int authStart)
+    {
+        string host = string.Empty;
+
+        if (!hasAuthority)
+            return host;
+
+        int colonIdx = FindPortColon(authority, authStart);
+        if (colonIdx >= 0)
+        {
+            // Percent-decode unreserved chars BEFORE lowercasing host (e.g. %45 -> E -> e)
+            host = authority.Substring(authStart, colonIdx - authStart);
+            authStart = colonIdx;
+        }
+        else
+        {
+            host = authority.Substring(authStart);
+            authStart = authority.Length;
+        }
+
+        return host;
+    }
+
+    private static string ExtractPort(string authority, bool hasAuthority, int authStart, out bool hasPort)
+    {
+        if (!hasAuthority || authStart >= authority.Length)
+        {
+            hasPort = false;
+            return string.Empty;
+        }
+
+        hasPort = true;
+        return authority.Substring(authStart + 1); // Skip ':'
+    }
+
+    /// <summary> Finds the : that separates the host from the port </summary>
+    private static int FindPortColon(string authority, int hostStart)
+    {
+        int len = authority.Length;
+        if (hostStart < len && authority[hostStart] == '[') // IPv6 / IP-literal
+        {
+            int closeBracket = authority.IndexOf(']', hostStart);
+            if (closeBracket < 0)
+            {
+                return -1;
+            }
+            int next = closeBracket + 1;
+            return next < len && authority[next] == ':' ? next : -1;
+        }
+        return authority.IndexOf(':', hostStart);
+    }
+
+    /// <summary> Cut the string in 2 halves at the first 'deli'. The second halve is marked as processed, so unprocessedEnd will be updated to the index of 'deli'
+    /// The second half will be extracted as the substring.
+    /// </summary>
+    private static string ExtractSubstringUsingDeli(string s, ref int unprocessedEnd, char deli, out bool hasSubstring)
+    {
+        int substringStartIndex = s.IndexOf(deli, 0, unprocessedEnd);
+        hasSubstring = substringStartIndex >= 0;
+        string substring = hasSubstring
+            ? s.Substring(substringStartIndex + 1, unprocessedEnd - substringStartIndex - 1)
+            : string.Empty;
+        if (hasSubstring)
+        {
+            unprocessedEnd = substringStartIndex;
+        }
+
+        return substring;
+    }
+
+    /// <summary> Scheme is the part before the first ':'. If we reach '/' before ':', then no scheme exists in the given uri </summary>
+    private static string ExtractScheme(string uri, ref int unprocessedStart, int unprocessedEnd, out bool hasScheme)
+    {
+        string scheme = string.Empty;
+        hasScheme = false;
+
+        for (int i = 0; i < unprocessedEnd; i++)
+        {
+            char c = uri[i];
+            if (c == '/')
+                break;
+
+            if (c == ':')
+            {
+                if (i > 0)
+                {
+                    hasScheme = true;
+                    scheme = uri.Substring(unprocessedStart, i);
+                    unprocessedStart = i + 1;
+                }
+                break;
+            }
+        }
+
+        return scheme;
+    }
+
+}
 
 /// <summary>
 /// Pure URI normalizer implementing RFC 3986 Sections 6.2.2 and 6.2.3
@@ -16,124 +199,76 @@ public static class UriNormalizer
 
     public static string Normalize(string uri)
     {
-        ArgumentNullException.ThrowIfNull(uri);
+        var parsed = new UriParser(uri);
 
-        int unprocessedStart = 0;
-        int unprocessedEnd = uri.Length;
+        string scheme = parsed.HasScheme
+            ? NormalizeAsciiLower(parsed.Scheme)
+            : parsed.Scheme;
 
-        string fragment = Utility.ExtractSubstringUsingDeli(uri, ref unprocessedEnd, '#', out bool hasFragment);
-        string query = Utility.ExtractSubstringUsingDeli(uri, ref unprocessedEnd, '?', out bool hasQuery);
-        string scheme = Utility.ExtractSchemeFromUri(uri, ref unprocessedStart, unprocessedEnd, out bool hasScheme);
+        string userinfo = parsed.HasUserinfo
+            ? NormalizePercentEncoding(parsed.Userinfo, false)
+            : parsed.Userinfo;
 
-        if (hasScheme)
-            scheme = NormalizeAsciiLower(scheme);        // 6.2.2.1
+        string host = NormalizePercentEncoding(parsed.Host, true);
 
-        bool hasAuthority, hasUserinfo, hasPort;
-        string userinfo, host, port;
-        ExtractAuthority(uri, ref unprocessedStart, unprocessedEnd, scheme, hasScheme,
-                        out hasAuthority, out hasUserinfo, out userinfo, out host, out hasPort, out port);
-
-        if (hasUserinfo)
-            userinfo = NormalizePercentEncoding(userinfo, false);
+        // 6.2.3: drop empty or scheme-default port (requires normalized scheme)
+        bool hasPort = parsed.HasPort && !IsEmptyOrDefaultPort(scheme, parsed.Port);
 
         // 6.2.3: empty authority default for "file" when userinfo and port are absent
-        host = NormalizePercentEncoding(host, true);
-        if (hasScheme && string.Equals(scheme, "file") && !hasUserinfo && !hasPort && string.Equals(host, "localhost"))
+        if (parsed.HasScheme && string.Equals(scheme, "file") && !parsed.HasUserinfo && !hasPort && string.Equals(host, "localhost"))
             host = string.Empty;
 
-        // 4. Normalize path: percent-encoding (6.2.2.2) BEFORE dot-segments (6.2.2.3 / 5.2.4)
-        string path = uri.Substring(unprocessedStart, unprocessedEnd - unprocessedStart);
-        if (hasScheme && scheme == "mailto" && !hasAuthority)
+        // Normalize path: percent-encoding (6.2.2.2) BEFORE dot-segments (6.2.2.3 / 5.2.4)
+        string path = parsed.Path;
+        if (parsed.HasScheme && scheme == "mailto" && !parsed.HasAuthority)
         {
             path = NormalizeMailtoPath(path); // 6.2.3
         }
         else
         {
             path = NormalizePercentEncoding(path, false);
-            path = RemoveDotSegments(path, hasAuthority);
+            path = RemoveDotSegments(path, parsed.HasAuthority);
         }
 
         // 6.2.3: empty path with authority normalizes to "/"
-        if (hasAuthority && path.Length == 0)
+        if (parsed.HasAuthority && path.Length == 0)
             path = "/";
 
-        // 5. Normalize query & fragment (keep empty '?' and '#' delimiters per 6.2.3)
-        if (hasQuery)
-            query = NormalizePercentEncoding(query, false);
+        // 6.2.3: normalize query and fragment, but keep empty '?' and '#' delimiters
+        string query = parsed.HasQuery
+            ? NormalizePercentEncoding(parsed.Query, false)
+            : parsed.Query;
 
-        if (hasFragment)
-            fragment = NormalizePercentEncoding(fragment, false);
+        string fragment = parsed.HasFragment
+            ? NormalizePercentEncoding(parsed.Fragment, false)
+            : parsed.Fragment;
 
-        // 6. Reassemble
-        var output = new StringBuilder(uri.Length);
-        if (hasScheme)
-            output.Append(scheme).Append(':');
+        return ReassembleNormalizedUri(uri, parsed, scheme, userinfo, host, hasPort, path, query, fragment);
 
-        if (hasAuthority)
+        static string ReassembleNormalizedUri(string uri, UriParser parsed, string scheme, string userinfo, string host, bool hasPort, string path, string query, string fragment)
         {
-            output.Append("//");
-            if (hasUserinfo)
-                output.Append(userinfo).Append('@');
+            var output = new StringBuilder(uri.Length);
+            if (parsed.HasScheme)
+                output.Append(scheme).Append(':');
 
-            output.Append(host);
-            if (hasPort)
-                output.Append(':').Append(port);
-        }
-        output.Append(path);
-        if (hasQuery)
-            output.Append('?').Append(query);
+            if (parsed.HasAuthority)
+            {
+                output.Append("//");
+                if (parsed.HasUserinfo)
+                    output.Append(userinfo).Append('@');
 
-        if (hasFragment)
-            output.Append('#').Append(fragment);
+                output.Append(host);
+                if (hasPort)
+                    output.Append(':').Append(parsed.Port);
+            }
+            output.Append(path);
+            if (parsed.HasQuery)
+                output.Append('?').Append(query);
 
-        return output.ToString();
+            if (parsed.HasFragment)
+                output.Append('#').Append(fragment);
 
-    }
-
-    private static void ExtractAuthority(string uri, ref int unprocessedStart, int unprocessedEnd, string scheme, bool hasScheme,
-                                        out bool hasAuthority,
-                                        out bool hasUserinfo,
-                                        out string userinfo,
-                                        out string host,
-                                        out bool hasPort,
-                                        out string port)
-    {
-        hasAuthority = unprocessedStart + 1 < unprocessedEnd && uri[unprocessedStart] == '/' && uri[unprocessedStart + 1] == '/';
-        hasUserinfo = false;
-        userinfo = string.Empty;
-        host = string.Empty;
-        hasPort = false;
-        port = string.Empty;
-
-        if (!hasAuthority)
-            return;
-
-        unprocessedStart += 2;
-        int slashIdx = uri.IndexOf('/', unprocessedStart, unprocessedEnd - unprocessedStart);
-        int authEnd = slashIdx >= 0 ? slashIdx : unprocessedEnd;
-        string authority = uri.Substring(unprocessedStart, authEnd - unprocessedStart);
-        unprocessedStart = authEnd;
-
-        int atIdx = authority.LastIndexOf('@');
-        int hostStart = 0;
-        if (atIdx >= 0)
-        {
-            hasUserinfo = true;
-            userinfo = authority.Substring(0, atIdx);
-            hostStart = atIdx + 1;
-        }
-
-        int colonIdx = Utility.FindPortColon(authority, hostStart);
-        if (colonIdx >= 0)
-        {
-            // Percent-decode unreserved chars BEFORE lowercasing host (e.g. %45 -> E -> e)
-            host = authority.Substring(hostStart, colonIdx - hostStart);
-            port = authority.Substring(colonIdx + 1);
-            hasPort = !IsEmptyOrDefaultPort(scheme, port); // 6.2.3
-        }
-        else
-        {
-            host = authority.Substring(hostStart);
+            return output.ToString();
         }
     }
 
@@ -409,67 +544,5 @@ public static class Utility
             default:
                 return string.Empty;
         }
-    }
-
-    /// <summary> Finds the : that separates the host from the port </summary>
-    public static int FindPortColon(string authority, int hostStart)
-    {
-        int len = authority.Length;
-        if (hostStart < len && authority[hostStart] == '[') // IPv6 / IP-literal
-        {
-            int closeBracket = authority.IndexOf(']', hostStart);
-            if (closeBracket < 0)
-            {
-                return -1;
-            }
-            int next = closeBracket + 1;
-            return next < len && authority[next] == ':' ? next : -1;
-        }
-        return authority.IndexOf(':', hostStart);
-    }
-
-    /// <summary> Cut the string in 2 halves at the first 'deli'. The second halve is marked as processed, so unprocessedEnd will be updated to the index of 'deli'
-    /// The second half will be extracted as the substring.
-    /// </summary>
-    public static string ExtractSubstringUsingDeli(string s, ref int unprocessedEnd, char deli, out bool hasSubstring)
-    {
-        int substringStartIndex = s.IndexOf(deli, 0, unprocessedEnd);
-        hasSubstring = substringStartIndex >= 0;
-        string substring = hasSubstring
-            ? s.Substring(substringStartIndex + 1, unprocessedEnd - substringStartIndex - 1)
-            : string.Empty;
-        if (hasSubstring)
-        {
-            unprocessedEnd = substringStartIndex;
-        }
-
-        return substring;
-    }
-
-    /// <summary> Scheme is the part before the first ':'. If we reach '/' before ':', then no scheme exists in the given uri </summary>
-    public static string ExtractSchemeFromUri(string uri, ref int unprocessedStart, int unprocessedEnd, out bool hasScheme)
-    {
-        string scheme = string.Empty;
-        hasScheme = false;
-
-        for (int i = 0; i < unprocessedEnd; i++)
-        {
-            char c = uri[i];
-            if (c == '/')
-                break;
-
-            if (c == ':')
-            {
-                if (i > 0)
-                {
-                    hasScheme = true;
-                    scheme = uri.Substring(unprocessedStart, i);
-                    unprocessedStart = i + 1;
-                }
-                break;
-            }
-        }
-
-        return scheme;
     }
 }
